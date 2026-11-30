@@ -178,7 +178,7 @@ function parseRows(payload) {
   if (payload && !Array.isArray(payload) && payload.data && payload.data.rows) return payload.data.rows;
   if (Array.isArray(payload) && payload[0] && payload[0].data) return payload[0].data.rows;
   const text = payloadText(payload);
-  const m = text.match(/<untrusted-data-[^>]*>\s*([\s\S]*?)\s*<\/untrusted-data/);
+  const m = text.match(/<untrusted-data-[^>]*>\s*(\[[\s\S]*\])\s*<\/untrusted-data/);
   let inner = m ? m[1] : text;
   let parsed;
   try { parsed = JSON.parse(inner); }
@@ -497,7 +497,16 @@ async function load() {
   try {
     const result = await mcp.callTool("Supabase", "execute_sql", INPUT, { cache: false });
     try { useResult(result); }
-    catch (err) { console.error(err); showStatus("Got a reply but couldn't read it. Ask Claude to check the stats page."); }
+    catch (err) {
+      console.error(err);
+      let shape = "";
+      try {
+        const keys = result && typeof result === "object" ? Object.keys(result).join(",") : typeof result;
+        const p = result && result.payload;
+        shape = "keys=" + keys + " | payload type=" + (Array.isArray(p) ? "array" : typeof p) + " | " + String(err && err.message).slice(0, 120) + " | payload: " + (typeof p === "string" ? p : JSON.stringify(p)).slice(0, 700) + " | content: " + JSON.stringify(result && result.content).slice(0, 400);
+      } catch (e) { shape = "could not describe: " + e; }
+      showStatus("Got a reply but couldn't read it. Debug: " + shape);
+    }
     startWatch();
   } catch (err) {
     console.error(err);
