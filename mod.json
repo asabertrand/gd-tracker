@@ -1,0 +1,32 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "2.2091",
+		"android": "2.2091"
+	},
+	"id": "asa.gd-tracker",
+	"name": "GD Tracker",
+	"version": "v0.1.0",
+	"developer": "Asa",
+	"description": "Logs your attempts so you can see where you die and how close you're getting.",
+	"settings": {
+		"enabled": {
+			"name": "Tracking enabled",
+			"description": "Send your attempts to the GD Tracker database.",
+			"type": "bool",
+			"default": true
+		},
+		"player-name": {
+			"name": "Player name",
+			"description": "Name your attempts are saved under. Leave empty to use your GD account name.",
+			"type": "string",
+			"default": ""
+		},
+		"track-practice": {
+			"name": "Track practice mode",
+			"description": "Also log practice-mode attempts (they are marked as practice).",
+			"type": "bool",
+			"default": true
+		}
+	}
+}
