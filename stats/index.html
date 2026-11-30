@@ -44,10 +44,15 @@
   --good: #0aac23;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 .viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 20px 16px 40px; }
 .wrap { max-width: 860px; margin: 0 auto; }
+.head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+button#refresh { font: inherit; font-size: 15px; font-weight: 600; min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0; background: var(--series-1); color: #fff; cursor: pointer; flex: none; }
+button#refresh:disabled { opacity: .6; cursor: default; }
+button#refresh:focus-visible { outline: 3px solid var(--text-primary); outline-offset: 2px; }
 h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.01em; }
 .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 16px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 16px; }
@@ -80,8 +85,13 @@ th { color: var(--text-secondary); font-weight: 500; }
 <body>
 <div class="viz-root">
   <div class="wrap">
-    <h1>GD Tracker</h1>
-    <p class="sub" id="sub">Your attempts, straight from the tracker mod.</p>
+    <div class="head">
+      <div>
+        <h1>GD Tracker</h1>
+        <p class="sub" id="sub">Your attempts, straight from the tracker mod.</p>
+      </div>
+      <button id="refresh" type="button">Refresh</button>
+    </div>
 
     <div class="filters" id="filters" hidden>
       <label>Player <select id="player"></select></label>
@@ -150,6 +160,7 @@ let ROWS = [];
 const state = { player: null, level: null, mode: "normal" };
 
 function showStatus(msg) {
+  $("filters").hidden = !ROWS.length;
   $("status").hidden = false;
   $("status").textContent = msg;
   $("content").hidden = true;
@@ -228,12 +239,13 @@ function svgPoint(svg, evt) {
 }
 
 // ---------- charts ----------
-const W = 720, PL = 40, PR = 12;
+let W = 720;
+const PL = 40, PR = 12;
 const X = (p) => PL + (p / 100) * (W - PL - PR);
 
 function axisX(H, PB) {
   let s = "";
-  for (let p = 0; p <= 100; p += 10) {
+  for (let p = 0; p <= 100; p += (W < 520 ? 20 : 10)) {
     s += `<text x="${X(p)}" y="${H - PB + 16}" text-anchor="middle" font-size="11" fill="var(--text-secondary)">${p}%</text>`;
   }
   s += `<line x1="${PL}" x2="${W - PR}" y1="${H - PB}" y2="${H - PB}" stroke="var(--axis)"/>`;
@@ -259,7 +271,7 @@ function drawHeat(atts) {
   const H = 220, PT = 10, PB = 26, BIN = 2, n = 100 / BIN;
   const bins = new Array(n).fill(0);
   for (const a of atts) if (!a.done) bins[Math.min(n - 1, Math.floor(a.pct / BIN))]++;
-  const max = niceMax(Math.max(1, ...bins));
+  const max = Math.ceil(Math.max(1, ...bins) / 4) * 4;
   const bw = (W - PL - PR) / n;
   let s = gridY(H, PT, PB, max, (v) => String(Math.round(v)));
   bins.forEach((c, i) => {
@@ -417,6 +429,7 @@ function render() {
     showStatus("No attempts match this filter. Try “Everything”.");
     return;
   }
+  W = Math.max(300, Math.round($("heat").clientWidth || 720));
   drawTiles(atts);
   drawHeat(atts);
   drawSurv(atts);
@@ -431,34 +444,73 @@ $("mode").addEventListener("change", (e) => { state.mode = e.target.value; rende
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => ROWS.length && render(), 150); });
 
-(async () => {
-  let mcp = null;
-  try { mcp = await claude.use("mcp"); } catch (e) { mcp = null; }
-  if (!mcp) {
-    showStatus("This page reads your attempts through your Supabase connection in Claude. Open it in Claude while signed in to see your stats.");
-    return;
-  }
-  mcp.watchTool("Supabase", "execute_sql", { project_id: PROJECT_ID, query: QUERY }, (event) => {
+const INPUT = { project_id: PROJECT_ID, query: QUERY };
+let mcp = null, watching = false, loading = false;
+
+function setFresh(ms) {
+  $("fresh").textContent = "Updated " + new Date(ms || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) + " · tap Refresh after each attempt";
+}
+function useResult(result) {
+  ROWS = parseRows(result.payload).map(toAttempt);
+  render();
+  setFresh(result.cache && result.cache.storedAt);
+}
+function errorMessage(err) {
+  const code = err && err.code;
+  if (code === "approval_required" || code === "not_in_manifest" || code === "consent_required")
+    return "This page needs your permission to read your attempts through Supabase. Tap Refresh and choose Allow.";
+  if (code === "server_not_connected") return "Supabase isn't connected for you here. Add it in claude.ai Settings → Connectors, then tap Refresh.";
+  if (code === "needs_reauth") return "Your Supabase connection expired. Reconnect it in claude.ai Settings → Connectors, then tap Refresh.";
+  if (code === "not_granted" || code === "capability_disabled" || code === "capability_removed")
+    return "This view can't use your connectors. Open the page in Claude (web or desktop app) and tap Refresh.";
+  return "Couldn't load your attempts (" + (code || "unknown error") + "). Tap Refresh to try again.";
+}
+
+function startWatch() {
+  if (watching) return;
+  watching = true;
+  mcp.watchTool("Supabase", "execute_sql", INPUT, (event) => {
     if (event.type === "data") {
-      try {
-        ROWS = parseRows(event.result.payload).map(toAttempt);
-        render();
-        const stored = event.result.cache && event.result.cache.storedAt;
-        $("fresh").textContent = "Updated " + new Date(stored || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " · refreshes every minute";
-      } catch (err) {
-        showStatus("Couldn't read the attempts data. Ask Claude to check the stats page.");
-        console.error(err);
-      }
+      try { useResult(event.result); } catch (err) { console.error(err); }
     } else if (event.type === "error") {
       const code = event.error && event.error.code;
-      if (!ROWS.length) {
-        showStatus(code === "server_not_connected"
-          ? "Your Supabase connection isn't available here. Reconnect Supabase in Claude's connector settings."
-          : "Couldn't load your attempts right now. It will retry automatically.");
+      if (["needs_reauth", "server_not_connected", "blocked_by_policy", "approval_required"].includes(code)) {
+        ROWS = [];
+        showStatus(errorMessage(event.error));
       }
     }
-  }, { refetchInterval: 60000 });
-})();
+  }, { refetchInterval: 30000 });
+}
+
+async function load() {
+  if (loading) return;
+  if (!mcp) {
+    try { mcp = await claude.use("mcp"); } catch (e) { mcp = null; }
+  }
+  if (!mcp) {
+    showStatus("This page reads your attempts through your Supabase connection in Claude. Open it in Claude while signed in, then tap Refresh.");
+    return;
+  }
+  loading = true;
+  const btn = $("refresh");
+  btn.disabled = true; btn.textContent = "Loading…";
+  try {
+    const result = await mcp.callTool("Supabase", "execute_sql", INPUT, { cache: false });
+    try { useResult(result); }
+    catch (err) { console.error(err); showStatus("Got a reply but couldn't read it. Ask Claude to check the stats page."); }
+    startWatch();
+  } catch (err) {
+    console.error(err);
+    if (!ROWS.length) showStatus(errorMessage(err));
+    else $("fresh").textContent = errorMessage(err);
+  } finally {
+    loading = false;
+    btn.disabled = false; btn.textContent = "Refresh";
+  }
+}
+
+$("refresh").addEventListener("click", load);
+load();
 </script>
 </body>
 </html>
