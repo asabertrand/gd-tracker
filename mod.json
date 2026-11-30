@@ -6,7 +6,7 @@
 	},
 	"id": "asa.gd-tracker",
 	"name": "GD Tracker",
-	"version": "v0.1.0",
+	"version": "v0.1.1",
 	"developer": "Asa",
 	"description": "Logs your attempts so you can see where you die and how close you're getting.",
 	"settings": {

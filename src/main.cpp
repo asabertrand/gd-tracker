@@ -140,7 +140,10 @@ class $modify(TrackerPlayLayer, PlayLayer) {
 
     bool init(GJGameLevel* level, bool dontCreateObjects) {
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
-        this->startAttempt();
+        // GD also calls resetLevel() when the level first starts, which counts
+        // attempt 1; here we only prepare the state.
+        m_fields->m_reported = false;
+        m_fields->m_bestBefore = this->currentBest();
         return true;
     }
 
@@ -177,7 +180,7 @@ class $modify(TrackerPlayLayer, PlayLayer) {
         attempt["attempt_seconds"] = static_cast<float>(std::max(0.0, m_attemptTime));
         attempt["best_before"] = std::clamp(m_fields->m_bestBefore, 0.f, 100.f);
         attempt["new_best"] = newBest;
-        attempt["attempt_number"] = m_fields->m_attemptNumber;
+        attempt["attempt_number"] = std::max(1, m_fields->m_attemptNumber);
         attempt["mod_version"] = Mod::get()->getVersion().toVString();
         attempt["gd_version"] = "2.2091";
 
