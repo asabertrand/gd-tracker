@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GD Tracker Stats</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f6f6f4;
+  --surface-1: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e6e6e3;
+  --axis: #b9b9b5;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --good: #008a17;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --grid: #2c2c2c;
+    --axis: #4a4a4a;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --good: #0aac23;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-0: #111111;
+  --surface-1: #191919;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --grid: #2c2c2c;
+  --axis: #4a4a4a;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --good: #0aac23;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 20px 16px 40px; }
+.wrap { max-width: 860px; margin: 0 auto; }
+h1 { font-size: 22px; margin: 0 0 2px; letter-spacing: -0.01em; }
+.sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 16px; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 16px; }
+.filters label { font-size: 13px; color: var(--text-secondary); display: flex; gap: 6px; align-items: center; }
+select { font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--axis); background: var(--surface-1); color: var(--text-primary); max-width: 260px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.tile { background: var(--surface-1); border-radius: 12px; padding: 12px 14px; }
+.tile .k { font-size: 12px; color: var(--text-secondary); }
+.tile .v { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .d { font-size: 12px; color: var(--text-secondary); }
+.card { background: var(--surface-1); border-radius: 12px; padding: 14px 14px 10px; margin-bottom: 14px; }
+.card h2 { font-size: 15px; margin: 0; }
+.card .note { font-size: 13px; color: var(--text-secondary); margin: 2px 0 8px; }
+.insight { font-size: 14px; margin: 0 0 8px; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin: 0 0 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.sw.line { width: 14px; height: 2px; border-radius: 1px; }
+.tip { position: absolute; pointer-events: none; background: var(--text-primary); color: var(--surface-1); font-size: 12px; padding: 5px 8px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, -100%); margin-top: -8px; opacity: 0; transition: opacity .08s; font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 4px; border-bottom: 1px solid var(--grid); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-secondary); font-weight: 500; }
+.status { background: var(--surface-1); border-radius: 12px; padding: 18px; color: var(--text-secondary); }
+.fresh { font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <div class="wrap">
+    <h1>GD Tracker</h1>
+    <p class="sub" id="sub">Your attempts, straight from the tracker mod.</p>
+
+    <div class="filters" id="filters" hidden>
+      <label>Player <select id="player"></select></label>
+      <label>Level <select id="level"></select></label>
+      <label>Attempts
+        <select id="mode">
+          <option value="normal">Normal mode, from 0%</option>
+          <option value="all">Everything (incl. practice)</option>
+        </select>
+      </label>
+    </div>
+
+    <div id="status" class="status">Loading your attempts…</div>
+
+    <div id="content" hidden>
+      <div class="tiles" id="tiles"></div>
+
+      <div class="card">
+        <h2>Where you die</h2>
+        <p class="note">Deaths per 2% of the level</p>
+        <p class="insight" id="choke"></p>
+        <div class="chart" id="heat"></div>
+      </div>
+
+      <div class="card">
+        <h2>How far your runs get</h2>
+        <p class="note">Share of attempts that reach each point. Steep drops are choke points.</p>
+        <div class="chart" id="surv"></div>
+      </div>
+
+      <div class="card">
+        <h2>Every attempt</h2>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--series-1)"></i>Death %</span>
+          <span><i class="sw line" style="background:var(--series-2)"></i>Best so far</span>
+        </div>
+        <div class="chart" id="prog"></div>
+      </div>
+
+      <div class="card">
+        <h2>Sessions</h2>
+        <p class="note">One session = one time you opened the game</p>
+        <table id="sessions"></table>
+      </div>
+      <div class="fresh" id="fresh"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const PROJECT_ID = "yrgezsuuwgzvellelung";
+const QUERY = `
+select json_build_object(
+  'rows', (select coalesce(json_agg(json_build_array(
+      player, level_id, coalesce(level_name, ''), extract(epoch from created_at)::bigint,
+      round(percent::numeric, 2), completed, is_practice, is_startpos, new_best, coalesce(session_id, ''))
+      order by created_at), '[]'::json)
+    from (select * from public.attempts order by created_at desc limit 20000) a)
+) as data`;
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtPct = (v) => (Math.round(v * 10) / 10).toFixed(1) + "%";
+
+let ROWS = [];
+const state = { player: null, level: null, mode: "normal" };
+
+function showStatus(msg) {
+  $("status").hidden = false;
+  $("status").textContent = msg;
+  $("content").hidden = true;
+}
+
+// ---------- reading the connector result ----------
+function payloadText(p) {
+  if (typeof p === "string") return p;
+  if (p && typeof p.result === "string") return p.result;
+  if (p && Array.isArray(p.content)) return p.content.map((c) => c.text || "").join("\n");
+  if (p && Array.isArray(p)) return JSON.stringify(p);
+  return JSON.stringify(p);
+}
+function parseRows(payload) {
+  if (payload && !Array.isArray(payload) && payload.data && payload.data.rows) return payload.data.rows;
+  if (Array.isArray(payload) && payload[0] && payload[0].data) return payload[0].data.rows;
+  const text = payloadText(payload);
+  const m = text.match(/<untrusted-data-[^>]*>\s*([\s\S]*?)\s*<\/untrusted-data/);
+  let inner = m ? m[1] : text;
+  let parsed;
+  try { parsed = JSON.parse(inner); }
+  catch (e) { parsed = JSON.parse(JSON.parse('"' + inner + '"')); }
+  const first = Array.isArray(parsed) ? parsed[0] : parsed;
+  const data = typeof first.data === "string" ? JSON.parse(first.data) : first.data;
+  return data.rows || [];
+}
+
+// ---------- filtering ----------
+function toAttempt(r) {
+  return { player: r[0], level: r[1], name: r[2], t: r[3], pct: Number(r[4]), done: r[5], practice: r[6], startpos: r[7], newBest: r[8], session: r[9] };
+}
+function filtered() {
+  return ROWS.filter((a) => a.player === state.player && a.level === state.level &&
+    (state.mode === "all" || (!a.practice && !a.startpos)));
+}
+
+function fillSelectors() {
+  const players = [...new Set(ROWS.map((a) => a.player))];
+  if (!players.includes(state.player)) {
+    // default: whoever played most recently
+    state.player = ROWS.length ? ROWS[ROWS.length - 1].player : null;
+  }
+  const ps = $("player");
+  ps.textContent = "";
+  for (const p of players) { const o = document.createElement("option"); o.value = p; o.textContent = p; ps.appendChild(o); }
+  ps.value = state.player;
+
+  const mine = ROWS.filter((a) => a.player === state.player);
+  const levels = new Map();
+  for (const a of mine) {
+    const l = levels.get(a.level) || { id: a.level, name: a.name, n: 0, last: 0 };
+    l.n++; l.last = Math.max(l.last, a.t); if (a.name) l.name = a.name;
+    levels.set(a.level, l);
+  }
+  const list = [...levels.values()].sort((a, b) => b.last - a.last);
+  if (!levels.has(state.level)) state.level = list.length ? list[0].id : null;
+  const ls = $("level");
+  ls.textContent = "";
+  for (const l of list) { const o = document.createElement("option"); o.value = String(l.id); o.textContent = `${l.name || "Level " + l.id} (${l.n})`; ls.appendChild(o); }
+  ls.value = String(state.level);
+}
+
+// ---------- tooltip ----------
+function tipFor(container) {
+  let tip = container.querySelector(".tip");
+  if (!tip) { tip = document.createElement("div"); tip.className = "tip"; container.appendChild(tip); }
+  return {
+    show(text, x, y) { tip.textContent = text; tip.style.left = x + "px"; tip.style.top = y + "px"; tip.style.opacity = 1; },
+    hide() { tip.style.opacity = 0; },
+  };
+}
+function svgPoint(svg, evt) {
+  const r = svg.getBoundingClientRect();
+  const vb = svg.viewBox.baseVal;
+  return { x: (evt.clientX - r.left) * vb.width / r.width, y: (evt.clientY - r.top) * vb.height / r.height, sx: r.width / vb.width, sy: r.height / vb.height };
+}
+
+// ---------- charts ----------
+const W = 720, PL = 40, PR = 12;
+const X = (p) => PL + (p / 100) * (W - PL - PR);
+
+function axisX(H, PB) {
+  let s = "";
+  for (let p = 0; p <= 100; p += 10) {
+    s += `<text x="${X(p)}" y="${H - PB + 16}" text-anchor="middle" font-size="11" fill="var(--text-secondary)">${p}%</text>`;
+  }
+  s += `<line x1="${PL}" x2="${W - PR}" y1="${H - PB}" y2="${H - PB}" stroke="var(--axis)"/>`;
+  return s;
+}
+function gridY(H, PT, PB, max, fmt, steps = 4) {
+  let s = "";
+  for (let i = 1; i <= steps; i++) {
+    const v = (max / steps) * i, y = H - PB - (v / max) * (H - PT - PB);
+    s += `<line x1="${PL}" x2="${W - PR}" y1="${y}" y2="${y}" stroke="var(--grid)"/>`;
+    s += `<text x="${PL - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--text-secondary)">${esc(fmt(v))}</text>`;
+  }
+  return s;
+}
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 4, 5, 10]) if (m * mag >= v) return m * mag;
+  return 10 * mag;
+}
+
+function drawHeat(atts) {
+  const H = 220, PT = 10, PB = 26, BIN = 2, n = 100 / BIN;
+  const bins = new Array(n).fill(0);
+  for (const a of atts) if (!a.done) bins[Math.min(n - 1, Math.floor(a.pct / BIN))]++;
+  const max = niceMax(Math.max(1, ...bins));
+  const bw = (W - PL - PR) / n;
+  let s = gridY(H, PT, PB, max, (v) => String(Math.round(v)));
+  bins.forEach((c, i) => {
+    if (!c) return;
+    const h = (c / max) * (H - PT - PB), x = PL + i * bw + 1, y = H - PB - h, w = Math.max(1, bw - 2), r = Math.min(4, w / 2, h);
+    s += `<path d="M${x},${H - PB} V${y + r} Q${x},${y} ${x + r},${y} H${x + w - r} Q${x + w},${y} ${x + w},${y + r} V${H - PB} Z" fill="var(--series-1)"/>`;
+  });
+  s += axisX(H, PB);
+  const el = $("heat");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Deaths per 2% of the level">${s}<rect class="hit" x="${PL}" y="${PT}" width="${W - PL - PR}" height="${H - PT - PB}" fill="transparent"/></svg>`;
+  const svg = el.querySelector("svg"), tip = tipFor(el);
+  svg.querySelector(".hit").addEventListener("pointermove", (e) => {
+    const p = svgPoint(svg, e), i = Math.max(0, Math.min(n - 1, Math.floor((p.x - PL) / bw)));
+    const c = bins[i], top = H - PB - (c / max) * (H - PT - PB);
+    tip.show(`${i * BIN}–${(i + 1) * BIN}%: ${c} death${c === 1 ? "" : "s"}`, (PL + (i + 0.5) * bw) * p.sx, Math.min(top, H - PB - 4) * p.sy);
+  });
+  svg.querySelector(".hit").addEventListener("pointerleave", () => tip.hide());
+
+  // choke point: the 5% window with the most deaths
+  const deaths = atts.filter((a) => !a.done);
+  const chokeEl = $("choke");
+  if (deaths.length < 5) { chokeEl.textContent = "Play a few more attempts to find your choke points."; return; }
+  let best = { from: 0, c: -1 };
+  for (let f = 0; f <= 95; f++) {
+    const c = deaths.filter((a) => a.pct >= f && a.pct < f + 5).length;
+    if (c > best.c) best = { from: f, c };
+  }
+  chokeEl.textContent = `Biggest choke: ${best.from}–${best.from + 5}%, where ${Math.round(100 * best.c / deaths.length)}% of your deaths happen.`;
+}
+
+function drawSurv(atts) {
+  const H = 200, PT = 10, PB = 26;
+  const total = atts.length;
+  const pts = [];
+  for (let p = 0; p <= 100; p += 0.5) {
+    const reached = atts.filter((a) => a.done || a.pct >= p).length;
+    pts.push([p, total ? (100 * reached) / total : 0, reached]);
+  }
+  const Y = (v) => H - PB - (v / 100) * (H - PT - PB);
+  let s = gridY(H, PT, PB, 100, (v) => Math.round(v) + "%");
+  const d = pts.map(([p, v], i) => `${i ? "L" : "M"}${X(p).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
+  s += `<path d="${d}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round"/>`;
+  s += axisX(H, PB);
+  s += `<line class="xh" x1="0" x2="0" y1="${PT}" y2="${H - PB}" stroke="var(--axis)" opacity="0"/><circle class="dot" r="4.5" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2" opacity="0"/>`;
+  const el = $("surv");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of attempts reaching each percent">${s}<rect class="hit" x="${PL}" y="${PT}" width="${W - PL - PR}" height="${H - PT - PB}" fill="transparent"/></svg>`;
+  const svg = el.querySelector("svg"), tip = tipFor(el), xh = svg.querySelector(".xh"), dot = svg.querySelector(".dot");
+  svg.querySelector(".hit").addEventListener("pointermove", (e) => {
+    const p = svgPoint(svg, e);
+    const pct = Math.max(0, Math.min(100, ((p.x - PL) / (W - PL - PR)) * 100));
+    const pt = pts[Math.round(pct * 2)];
+    const x = X(pt[0]), y = Y(pt[1]);
+    xh.setAttribute("x1", x); xh.setAttribute("x2", x); xh.setAttribute("opacity", 1);
+    dot.setAttribute("cx", x); dot.setAttribute("cy", y); dot.setAttribute("opacity", 1);
+    tip.show(`${pt[0]}%: ${fmtPct(pt[1])} of runs (${pt[2]})`, x * p.sx, y * p.sy);
+  });
+  svg.querySelector(".hit").addEventListener("pointerleave", () => { tip.hide(); xh.setAttribute("opacity", 0); dot.setAttribute("opacity", 0); });
+}
+
+function drawProg(atts) {
+  const H = 220, PT = 10, PB = 26, n = atts.length;
+  const XI = (i) => PL + (n <= 1 ? 0.5 : i / (n - 1)) * (W - PL - PR);
+  const Y = (v) => H - PB - (v / 100) * (H - PT - PB);
+  let s = gridY(H, PT, PB, 100, (v) => Math.round(v) + "%");
+  let best = 0; const bestPts = [];
+  atts.forEach((a, i) => { best = Math.max(best, a.done ? 100 : a.pct); bestPts.push([i, best]); });
+  if (n) {
+    let d = `M${XI(0).toFixed(1)},${Y(bestPts[0][1]).toFixed(1)}`;
+    for (let i = 1; i < n; i++) d += ` H${XI(i).toFixed(1)} V${Y(bestPts[i][1]).toFixed(1)}`;
+    s += `<path d="${d}" fill="none" stroke="var(--series-2)" stroke-width="2"/>`;
+  }
+  const r = n > 400 ? 2.5 : n > 120 ? 3.5 : 4.5;
+  atts.forEach((a, i) => {
+    s += `<circle cx="${XI(i).toFixed(1)}" cy="${Y(a.done ? 100 : a.pct).toFixed(1)}" r="${r}" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="1.5"/>`;
+  });
+  s += `<line x1="${PL}" x2="${W - PR}" y1="${H - PB}" y2="${H - PB}" stroke="var(--axis)"/>`;
+  s += `<text x="${PL}" y="${H - PB + 16}" font-size="11" fill="var(--text-secondary)">Attempt 1</text>`;
+  s += `<text x="${W - PR}" y="${H - PB + 16}" text-anchor="end" font-size="11" fill="var(--text-secondary)">Attempt ${n}</text>`;
+  const el = $("prog");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Death percent of every attempt and best so far">${s}<rect class="hit" x="${PL}" y="${PT}" width="${W - PL - PR}" height="${H - PT - PB}" fill="transparent"/></svg>`;
+  const svg = el.querySelector("svg"), tip = tipFor(el);
+  svg.querySelector(".hit").addEventListener("pointermove", (e) => {
+    if (!n) return;
+    const p = svgPoint(svg, e);
+    const i = Math.max(0, Math.min(n - 1, Math.round(((p.x - PL) / (W - PL - PR)) * (n - 1))));
+    const a = atts[i];
+    const when = new Date(a.t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    tip.show(`#${i + 1} · ${a.done ? "completed!" : fmtPct(a.pct)}${a.newBest ? " · new best" : ""} · ${when}`, XI(i) * p.sx, Y(a.done ? 100 : a.pct) * p.sy);
+  });
+  svg.querySelector(".hit").addEventListener("pointerleave", () => tip.hide());
+}
+
+function median(arr) {
+  if (!arr.length) return 0;
+  const s = [...arr].sort((a, b) => a - b), m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+function drawTiles(atts) {
+  const deaths = atts.filter((a) => !a.done).map((a) => a.pct);
+  const best = atts.length ? Math.max(...atts.map((a) => (a.done ? 100 : a.pct))) : 0;
+  const completions = atts.filter((a) => a.done).length;
+  const lastSession = atts.length ? atts[atts.length - 1].session : null;
+  const sess = atts.filter((a) => a.session === lastSession);
+  const sessBest = sess.length ? Math.max(...sess.map((a) => (a.done ? 100 : a.pct))) : 0;
+  const tiles = [
+    ["Attempts tracked", String(atts.length), `${completions} completion${completions === 1 ? "" : "s"}`],
+    ["Best tracked run", completions ? "100%" : fmtPct(best), "since the tracker was installed"],
+    ["Typical death", fmtPct(median(deaths)), "median of all deaths"],
+    ["This session", `${sess.length} att.`, `best ${fmtPct(sessBest)}`],
+  ];
+  const el = $("tiles");
+  el.textContent = "";
+  for (const [k, v, d] of tiles) {
+    const t = document.createElement("div"); t.className = "tile";
+    const a = document.createElement("div"); a.className = "k"; a.textContent = k;
+    const b = document.createElement("div"); b.className = "v"; b.textContent = v;
+    const c = document.createElement("div"); c.className = "d"; c.textContent = d;
+    t.append(a, b, c); el.appendChild(t);
+  }
+}
+
+function drawSessions(atts) {
+  const map = new Map();
+  for (const a of atts) {
+    const s = map.get(a.session) || { start: a.t, n: 0, best: 0, deaths: [] };
+    s.n++; s.best = Math.max(s.best, a.done ? 100 : a.pct); if (!a.done) s.deaths.push(a.pct);
+    map.set(a.session, s);
+  }
+  const list = [...map.values()].sort((a, b) => b.start - a.start).slice(0, 15);
+  const t = $("sessions");
+  t.textContent = "";
+  const head = document.createElement("tr");
+  for (const h of ["Started", "Attempts", "Best", "Typical death"]) { const th = document.createElement("th"); th.textContent = h; head.appendChild(th); }
+  t.appendChild(head);
+  for (const s of list) {
+    const tr = document.createElement("tr");
+    const cells = [new Date(s.start * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }), String(s.n), fmtPct(s.best), fmtPct(median(s.deaths))];
+    for (const c of cells) { const td = document.createElement("td"); td.textContent = c; tr.appendChild(td); }
+    t.appendChild(tr);
+  }
+}
+
+function render() {
+  if (!ROWS.length) { showStatus("No attempts yet. Play a level with the tracker mod installed, then come back."); return; }
+  fillSelectors();
+  $("filters").hidden = false;
+  const atts = filtered();
+  $("status").hidden = true;
+  $("content").hidden = false;
+  const name = (atts[0] && atts[0].name) || "this level";
+  $("sub").textContent = `${state.player} on ${name}`;
+  if (!atts.length) {
+    $("content").hidden = true;
+    showStatus("No attempts match this filter. Try “Everything”.");
+    return;
+  }
+  drawTiles(atts);
+  drawHeat(atts);
+  drawSurv(atts);
+  drawProg(atts);
+  drawSessions(atts);
+}
+
+$("player").addEventListener("change", (e) => { state.player = e.target.value; state.level = null; render(); });
+$("level").addEventListener("change", (e) => { state.level = Number(e.target.value); render(); });
+$("mode").addEventListener("change", (e) => { state.mode = e.target.value; render(); });
+
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => ROWS.length && render(), 150); });
+
+(async () => {
+  let mcp = null;
+  try { mcp = await claude.use("mcp"); } catch (e) { mcp = null; }
+  if (!mcp) {
+    showStatus("This page reads your attempts through your Supabase connection in Claude. Open it in Claude while signed in to see your stats.");
+    return;
+  }
+  mcp.watchTool("Supabase", "execute_sql", { project_id: PROJECT_ID, query: QUERY }, (event) => {
+    if (event.type === "data") {
+      try {
+        ROWS = parseRows(event.result.payload).map(toAttempt);
+        render();
+        const stored = event.result.cache && event.result.cache.storedAt;
+        $("fresh").textContent = "Updated " + new Date(stored || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " · refreshes every minute";
+      } catch (err) {
+        showStatus("Couldn't read the attempts data. Ask Claude to check the stats page.");
+        console.error(err);
+      }
+    } else if (event.type === "error") {
+      const code = event.error && event.error.code;
+      if (!ROWS.length) {
+        showStatus(code === "server_not_connected"
+          ? "Your Supabase connection isn't available here. Reconnect Supabase in Claude's connector settings."
+          : "Couldn't load your attempts right now. It will retry automatically.");
+      }
+    }
+  }, { refetchInterval: 60000 });
+})();
+</script>
+</body>
+</html>
